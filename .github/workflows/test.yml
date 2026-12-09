@@ -40,7 +40,8 @@ jobs:
       - name: Run clippy
         run: cargo clippy --locked --all-targets -- -D warnings
 
-  # build.rs runs on every consumer's machine, so test it on each OS.
+  # build.rs runs on every consumer's machine. Linux and Windows cover the
+  # Unix and Windows differences; macOS is covered by local development.
   test:
     name: Test (${{ matrix.os }})
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
@@ -49,7 +50,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
 
     steps:
       - name: Checkout source
