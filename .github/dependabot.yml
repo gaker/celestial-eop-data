@@ -12,6 +12,10 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Cargo.lock pins the dependencies of zstd too, so update those as well.
+    allow:
+      - dependency-type: all
+    versioning-strategy: increase-if-necessary
     groups:
       cargo-minor:
         update-types: [minor, patch]
