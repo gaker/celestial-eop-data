@@ -2,6 +2,8 @@
 
 - `eopc04.1962-now` — IERS C04 series (observed values, 1962-present)
 - `finals2000A.all` — IERS finals (observed + ~1yr predictions)
+- `timestamp.txt` — UTC date (YYYY-MM-DD) the files above were downloaded,
+  returned by `data_timestamp()`
 
 Updated weekly by the GitHub Action in `.github/workflows/update.yml`.
 

@@ -49,7 +49,11 @@ mod tests {
     fn combined_sorted_no_duplicates() {
         let data = combined_data();
         for pair in data.windows(2) {
-            assert!(pair[1].mjd > pair[0].mjd, "not sorted at MJD {}", pair[0].mjd);
+            assert!(
+                pair[1].mjd > pair[0].mjd,
+                "not sorted at MJD {}",
+                pair[0].mjd
+            );
         }
     }
 

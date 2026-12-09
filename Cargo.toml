@@ -2,13 +2,16 @@
 name = "celestial-eop-data"
 version = "0.1.37"
 edition = "2021"
+rust-version = "1.88"
 license = "MIT OR Apache-2.0"
 description = "Bundled IERS Earth Orientation Parameter data for astronomy"
+repository = "https://github.com/gaker/celestial-eop-data"
 keywords = ["astronomy", "iers", "eop", "earth-orientation"]
 categories = ["science"]
+include = ["/build.rs", "/src", "/data", "/README.md", "/LICENSE-*"]
 
 [dependencies]
-zstd = "0.13"
+zstd = "0.14"
 
 [build-dependencies]
-zstd = "0.13"
+zstd = "0.14"

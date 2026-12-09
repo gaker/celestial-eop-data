@@ -1,28 +1,48 @@
 name: Update EOP Data
 
+# Downloads the IERS files every Sunday. When the data changed, it tests the
+# crate, bumps the patch version, and publishes to crates.io. Only after the
+# publish succeeds does it push the commit and tag, so a failed publish leaves
+# no tag for a version that crates.io doesn't have.
+#
+# Publishing uses crates.io trusted publishing. The crate's trusted publisher
+# on crates.io must name this repository, update.yml, and the release
+# environment. No crates.io token is stored in GitHub.
+
 on:
   schedule:
     - cron: '0 0 * * 0' # Sunday midnight UTC
   workflow_dispatch:
 
-permissions:
-  contents: write
+permissions: {}
+
+concurrency:
+  group: update
+  cancel-in-progress: false
 
 jobs:
   update:
+    name: Download, test, and publish
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     environment: release
+    permissions:
+      contents: write
+      id-token: write
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
 
       - name: Download IERS C04 data
-        run: curl -sSf -o data/eopc04.1962-now https://hpiers.obspm.fr/iers/eop/eopc04/eopc04.1962-now
+        run: curl -sSf --retry 3 -o data/eopc04.1962-now https://hpiers.obspm.fr/iers/eop/eopc04/eopc04.1962-now
 
       - name: Download IERS finals data
-        run: curl -sSf -o data/finals2000A.all https://datacenter.iers.org/data/9/finals2000A.all
+        run: curl -sSf --retry 3 -o data/finals2000A.all https://datacenter.iers.org/data/9/finals2000A.all
 
       - name: Check for changes
         id: diff
@@ -33,9 +53,10 @@ jobs:
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Build
+      # build.rs embeds this date, and data_timestamp() returns it.
+      - name: Record the download date
         if: steps.diff.outputs.changed == 'true'
-        run: cargo build
+        run: date -u +%Y-%m-%d > data/timestamp.txt
 
       - name: Test
         if: steps.diff.outputs.changed == 'true'
@@ -56,12 +77,20 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add data/ Cargo.toml
-          git commit -m "Update EOP data to $(date -u +%Y-%m-%d)"
+          git commit -m "Update EOP data to $(cat data/timestamp.txt)"
           git tag "v$VERSION"
-          git push origin HEAD --tags
+
+      - name: Get a crates.io token
+        if: steps.diff.outputs.changed == 'true'
+        id: auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
 
       - name: Publish to crates.io
         if: steps.diff.outputs.changed == 'true'
         env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
         run: cargo publish
+
+      - name: Push the commit and tag
+        if: steps.diff.outputs.changed == 'true'
+        run: git push --atomic origin HEAD:refs/heads/main "refs/tags/v$VERSION"

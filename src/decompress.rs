@@ -3,7 +3,7 @@ use std::sync::OnceLock;
 use crate::EopEntry;
 
 const MAGIC: &[u8; 4] = b"EOP1";
-const RECORD_SIZE: usize = 7 * 8;
+const FIELDS: usize = 7;
 
 static C04: OnceLock<Vec<EopEntry>> = OnceLock::new();
 static FINALS: OnceLock<Vec<EopEntry>> = OnceLock::new();
@@ -19,23 +19,31 @@ pub fn finals() -> &'static [EopEntry] {
     FINALS.get_or_init(|| decode(FINALS_BYTES))
 }
 
+// build.rs writes both blobs at compile time, so a decode failure means the
+// build itself is broken.
 fn decode(compressed: &[u8]) -> Vec<EopEntry> {
-    let raw = zstd::decode_all(compressed).expect("corrupt zstd data");
-    assert!(raw.starts_with(MAGIC), "bad magic in EOP binary");
-    let body = &raw[MAGIC.len()..];
-    assert_eq!(body.len() % RECORD_SIZE, 0, "truncated EOP binary");
-    body.chunks_exact(RECORD_SIZE).map(parse_record).collect()
+    let raw = zstd::decode_all(compressed).expect("build.rs writes valid zstd data");
+    let body = raw
+        .strip_prefix(MAGIC)
+        .expect("build.rs writes the EOP1 magic");
+    let (words, partial_word) = body.as_chunks::<8>();
+    let (records, partial_record) = words.as_chunks::<FIELDS>();
+    assert!(
+        partial_word.is_empty() && partial_record.is_empty(),
+        "build.rs writes whole records"
+    );
+    records.iter().map(parse_record).collect()
 }
 
-fn parse_record(chunk: &[u8]) -> EopEntry {
-    let f = |i: usize| f64::from_le_bytes(chunk[i * 8..(i + 1) * 8].try_into().unwrap());
+fn parse_record(words: &[[u8; 8]; FIELDS]) -> EopEntry {
+    let [mjd, x_p, y_p, ut1_utc, lod, dx, dy] = words.map(f64::from_le_bytes);
     EopEntry {
-        mjd: f(0),
-        x_p: f(1),
-        y_p: f(2),
-        ut1_utc: f(3),
-        lod: f(4),
-        dx: f(5),
-        dy: f(6),
+        mjd,
+        x_p,
+        y_p,
+        ut1_utc,
+        lod,
+        dx,
+        dy,
     }
 }

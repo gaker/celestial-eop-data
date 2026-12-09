@@ -1,29 +1,28 @@
 use std::env;
+use std::error::Error;
 use std::fs;
-use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const MAGIC: &[u8; 4] = b"EOP1";
 const RECORD_SIZE: usize = 7 * 8; // 7 x f64
 
-fn main() {
-    let manifest = env::var("CARGO_MANIFEST_DIR").unwrap();
-    let out_dir = env::var("OUT_DIR").unwrap();
+type BuildResult<T> = Result<T, Box<dyn Error>>;
 
-    let c04_path = Path::new(&manifest).join("data/eopc04.1962-now");
-    let finals_path = Path::new(&manifest).join("data/finals2000A.all");
+fn main() -> BuildResult<()> {
+    let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?);
+    let out_dir = PathBuf::from(env::var("OUT_DIR")?);
 
     println!("cargo:rerun-if-changed=data/eopc04.1962-now");
     println!("cargo:rerun-if-changed=data/finals2000A.all");
+    println!("cargo:rerun-if-changed=data/timestamp.txt");
 
-    let c04_records = parse_c04(&c04_path);
-    let finals_records = parse_finals(&finals_path);
+    let c04_records = parse_c04(&manifest.join("data/eopc04.1962-now"))?;
+    let finals_records = parse_finals(&manifest.join("data/finals2000A.all"))?;
+    let timestamp = read_timestamp(&manifest.join("data/timestamp.txt"))?;
 
-    compress_and_write(&c04_records, &Path::new(&out_dir).join("eop_c04.bin.zst"));
-    compress_and_write(&finals_records, &Path::new(&out_dir).join("eop_finals.bin.zst"));
-
-    let timestamp = chrono_free_utc_date();
-    fs::write(Path::new(&out_dir).join("eop_timestamp.txt"), &timestamp).unwrap();
+    compress_and_write(&c04_records, &out_dir.join("eop_c04.bin.zst"))?;
+    compress_and_write(&finals_records, &out_dir.join("eop_finals.bin.zst"))?;
+    write_file(&out_dir.join("eop_timestamp.txt"), timestamp.as_bytes())?;
 
     eprintln!(
         "eop-data: {} C04 records, {} finals records, timestamp={}",
@@ -31,28 +30,49 @@ fn main() {
         finals_records.len(),
         timestamp,
     );
+    Ok(())
 }
 
-fn chrono_free_utc_date() -> String {
-    let output = std::process::Command::new("date")
-        .args(["-u", "+%Y-%m-%d"])
-        .output()
-        .expect("failed to run `date`");
-    String::from_utf8(output.stdout).unwrap().trim().to_string()
+fn read_file(path: &Path) -> BuildResult<String> {
+    fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()).into())
 }
 
-/// C04 format: fixed-width, 6 header lines, then data.
-/// Cols (0-indexed): MJD=16..26, xp=27..39, yp=39..51, UT1-UTC=51..63, dX=63..75, dY=75..87
-/// LOD=111..123
-fn parse_c04(path: &Path) -> Vec<[f64; 7]> {
-    let content = fs::read_to_string(path)
-        .unwrap_or_else(|e| panic!("Cannot read {}: {}", path.display(), e));
+fn write_file(path: &Path, contents: &[u8]) -> BuildResult<()> {
+    fs::write(path, contents).map_err(|e| format!("cannot write {}: {e}", path.display()).into())
+}
 
-    content
+fn non_empty(records: Vec<[f64; 7]>, path: &Path) -> BuildResult<Vec<[f64; 7]>> {
+    if records.is_empty() {
+        return Err(format!("no EOP records parsed from {}", path.display()).into());
+    }
+    Ok(records)
+}
+
+/// The update workflow writes the UTC date it downloaded the data files as YYYY-MM-DD.
+fn read_timestamp(path: &Path) -> BuildResult<String> {
+    let content = read_file(path)?;
+    let date = content.trim();
+    let is_iso_date = date.len() == 10
+        && date.char_indices().all(|(i, c)| match i {
+            4 | 7 => c == '-',
+            _ => c.is_ascii_digit(),
+        });
+    if !is_iso_date {
+        return Err(format!("{} holds '{date}', expected YYYY-MM-DD", path.display()).into());
+    }
+    Ok(date.to_string())
+}
+
+/// C04 format: fixed-width, `#` header lines, then data.
+/// Cols (0-indexed): MJD=16..26, xp=26..38, yp=38..50, UT1-UTC=50..62, dX=62..74, dY=74..86
+/// LOD=110..122
+fn parse_c04(path: &Path) -> BuildResult<Vec<[f64; 7]>> {
+    let records = read_file(path)?
         .lines()
         .filter(|line| !line.starts_with('#') && line.len() >= 120)
         .filter_map(parse_c04_line)
-        .collect()
+        .collect();
+    non_empty(records, path)
 }
 
 fn parse_c04_line(line: &str) -> Option<[f64; 7]> {
@@ -75,21 +95,21 @@ fn parse_c04_line(line: &str) -> Option<[f64; 7]> {
 /// Column positions (0-indexed):
 ///   MJD: 7..15, xp: 18..27, yp: 37..46, UT1-UTC: 58..68, LOD: 79..86
 ///   dX: 97..106, dY: 116..125
-fn parse_finals(path: &Path) -> Vec<[f64; 7]> {
-    let content = fs::read_to_string(path)
-        .unwrap_or_else(|e| panic!("Cannot read {}: {}", path.display(), e));
-
-    content
+fn parse_finals(path: &Path) -> BuildResult<Vec<[f64; 7]>> {
+    let records = read_file(path)?
         .lines()
         .filter(|line| line.len() >= 79)
         .filter_map(parse_finals_line)
-        .collect()
+        .collect();
+    non_empty(records, path)
 }
 
 fn parse_finals_line(line: &str) -> Option<[f64; 7]> {
     let f = |start: usize, end: usize| -> Option<f64> {
         let s = line.get(start..end)?.trim();
-        if s.is_empty() { return None; }
+        if s.is_empty() {
+            return None;
+        }
         s.parse::<f64>().ok()
     };
     let mjd = f(7, 15)?;
@@ -104,7 +124,7 @@ fn parse_finals_line(line: &str) -> Option<[f64; 7]> {
     Some([mjd, xp, yp, ut1_utc, lod, dx, dy])
 }
 
-fn compress_and_write(records: &[[f64; 7]], out_path: &Path) {
+fn compress_and_write(records: &[[f64; 7]], out_path: &Path) -> BuildResult<()> {
     let mut raw = Vec::with_capacity(MAGIC.len() + records.len() * RECORD_SIZE);
     raw.extend_from_slice(MAGIC);
     for rec in records {
@@ -112,7 +132,6 @@ fn compress_and_write(records: &[[f64; 7]], out_path: &Path) {
             raw.extend_from_slice(&val.to_le_bytes());
         }
     }
-    let compressed = zstd::encode_all(&raw[..], 19).unwrap();
-    let mut file = fs::File::create(out_path).unwrap();
-    file.write_all(&compressed).unwrap();
+    let compressed = zstd::encode_all(&raw[..], 19)?;
+    write_file(out_path, &compressed)
 }
