@@ -16,7 +16,7 @@ dependencies = [
 
 [[package]]
 name = "celestial-eop-data"
-version = "0.1.39"
+version = "0.1.40"
 dependencies = [
  "zstd",
 ]
